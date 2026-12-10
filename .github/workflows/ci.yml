@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch source for this commit
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" \
+            | tar --extract --gzip --strip-components=1
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.26.x
+
+      - name: Build and test
+        run: |
+          go build -o "$RUNNER_TEMP/app-runtime" .
+          go test ./...
+
+      - name: Scan source for secrets
+        continue-on-error: true
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir --redact /src
+
+      - name: Scan Go code with Semgrep
+        continue-on-error: true
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" \
+            docker.io/semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep scan --config p/golang --metrics=off --error /src
