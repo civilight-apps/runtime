@@ -21,6 +21,15 @@ stages:
 - performance
 - cleanup
 - secret-detection
+go-build-and-test:
+  stage: test
+  image: golang:1.26
+  variables:
+    CGO_ENABLED: "0"
+  script:
+  - go build ./...
+  - go test ./...
+
 secret_detection:
   stage: secret-detection
 include:

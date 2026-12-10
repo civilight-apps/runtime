@@ -1,93 +1,67 @@
 # AppRuntime
 
+Rootless Docker を使って、コンテナ化されたアプリをローカルコマンドとして起動する Linux 向けランタイムです。Go から Docker Engine API を直接呼び出します。アプリの実行に Docker CLI は不要です。
 
+## インストール
 
-## Getting started
+Linux で Rootless Docker を起動し、Go 1.25 以降でビルドします。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://gitlab.nexryai.me/civilight/app-runtime.git
-git branch -M main
-git push -uf origin main
+```sh
+mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}"
+CGO_ENABLED=0 go build -o "$HOME/.local/bin/app-runtime" .
+ln -s app-runtime "$HOME/.local/bin/gallery-dl"
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-## Integrate with your tools
+既定の接続先は `$XDG_RUNTIME_DIR/docker.sock` です。`XDG_RUNTIME_DIR` が未設定の場合は `/run/user/<UID>/docker.sock` を使います。他のローカルソケットを使う場合は `DOCKER_HOST=unix:///絶対パス/docker.sock` を指定してください。接続時にデーモンが rootless モードで動作していることを確認します。
 
-* [Set up project integrations](https://gitlab.nexryai.me/civilight/app-runtime/-/settings/integrations)
+## アプリの登録と起動
 
-## Collaborate with your team
+`~/.config/apps.yaml`（`XDG_CONFIG_HOME` を設定している場合は `$XDG_CONFIG_HOME/apps.yaml`）に以下を記述します。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```yaml
+apps:
+  gallery-dl:
+    image: ghcr.io/mikf/gallery-dl:latest
+    network: host
+    working_dir: /
+    env:
+      XDG_CONFIG_HOME: /app-config
+    mounts:
+      - source: $HOME/Pictures/gallery-dl
+        target: /gallery-dl/
+    volumes:
+      - target: /app-config/gallery-dl
+```
 
-## Test and Deploy
+```sh
+gallery-dl --version
+gallery-dl "$GALLERY_URL"  # GALLERY_URL にダウンロード対象の URL を設定
+# シンボリックリンクなしでも同じように実行できます。
+app-runtime gallery-dl --version
+```
 
-Use the built-in continuous integration in GitLab.
+コマンド名で `apps` の項目を選択し、残りの引数をイメージにそのまま渡します。手元にイメージがない場合は取得します。標準入力と標準出力が端末なら TTY を割り当て、パイプやリダイレクト時は標準出力と標準エラーを分けます。実行終了時はコンテナを自動削除し、アプリの終了コードを返します。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## マニフェストの項目
 
-***
+| 項目 | 説明 |
+| --- | --- |
+| `image` | 必須。Docker イメージ参照。タグもダイジェストもなければ `latest`。 |
+| `network` | Docker のネットワークモード。省略時は Docker の既定値。 |
+| `working_dir` | コンテナ内の作業ディレクトリ。省略時はイメージの既定値。 |
+| `env` | コンテナに渡す環境変数。 |
+| `mounts` | ホストのパスをバインド。`source`、コンテナ内の絶対パス `target`、任意の `read_only` を指定。 |
+| `volumes` | Docker の名前付きボリューム。ディレクトリの絶対パス `target`、任意の `name` と `read_only` を指定。 |
 
-# Editing this README
+バインドマウントの `source` では `~/`、`$HOME`、`${HOME}` などを使えます。展開後は絶対パスが必要です。存在しないパスは Docker がディレクトリとして作成するため、ファイルをマウントするときは先にファイルを作成してください。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+アプリ ID はレジストリのドメインを逆順にし、イメージのリポジトリ階層をドットでつないで生成します。たとえば `ghcr.io/mikf/gallery-dl:latest` は `io.ghcr.mikf.gallery-dl` です。タグ・ダイジェスト・コマンド名を変えても、同じリポジトリなら ID は変わりません。ボリュームの `name` を省略すると ID と同じ名前になり、`name: cache` なら `<ID>.cache` になります。
 
-## Suggestions for a good README
+上の例ではダウンロードが `$HOME/Pictures/gallery-dl` に保存されます。設定ファイルを使う場合は、初回起動後に `io.ghcr.mikf.gallery-dl` ボリューム直下に `config.json` を配置してください。`gallery-dl --config-status` でコンテナ内の `/app-config/gallery-dl/config.json` が読み込まれているか確認できます。
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Docker CLI の `rootless` コンテキストが設定されていれば、ホスト上のボリュームの場所を次のように確認できます。
 
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```sh
+docker --context rootless volume inspect --format '{{.Mountpoint}}' io.ghcr.mikf.gallery-dl
+```
